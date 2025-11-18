@@ -12,6 +12,7 @@
 - [快速开始与核心概念](#快速开始与核心概念)
 - [响应式基础 API](#响应式基础-api)
 - [DOM 构建与基础操作](#dom-构建与基础操作)
+- [作用域样式 (scopedcss)](#作用域样式-scopedcss)
 - [DOMTree 状态机制](#domtree-状态机制)
 - [响应式内容与函数渲染](#响应式内容与函数渲染)
 - [条件与可见性](#条件与可见性)
@@ -150,6 +151,137 @@ h.div({ id: "box", style:{ padding:"8px" } },
 
 ---
 
+## 作用域样式 (scopedcss)
+
+为某个 `DOMTree` 节点声明仅在其内部生效的样式。库会为每个实例分配一个形如 `.jsd-xxxx` 的作用域类，并将选择器自动加前缀；样式以 `<style data-jsdom-scoped>` 插入在该节点内。
+
+### 用法
+
+- `DOMTree#scopedcss(definition)`：将定义的 CSS 作用于当前节点作用域。
+  - `definition` 可为：
+    - 对象：`{ '.sel': { color: 'red' }, '@media (...)': { '.sel': { ... } }, '@keyframes name': { ... } }`
+    - 字符串：原始 CSS 文本
+    - 函数：返回对象或字符串；以当前节点为 `this`，并传入 `ctx`（当前实例）
+    - `Reactive/Computed`：其值为对象/字符串，响应式更新
+  - 选择器前缀规则：
+    - 一般选择器会被前缀为 `.<scope> <selector>`；
+    - `:root` 将被等价替换为 `.<scope>`；
+    - 已包含作用域前缀的选择器不会重复前缀；
+    - `@media/@supports` 等块内的选择器会被作用域处理；
+    - `@keyframes/@font-face/@page/@counter-style` 等保持原样（全局标识）。
+
+### 最简示例
+
+```js
+const box = h.div(
+    h.p({ class: 'msg' }, 'scoped only')
+);
+
+box.scopedcss({
+    '.msg': { color: 'tomato', fontWeight: 'bold' }
+});
+
+box.appendTo(document.body);
+```
+
+### 响应式 + 媒体查询 + 动画
+
+与 `index.html` 的“Test 12: Scoped CSS”一致，演示对象式/响应式/媒体查询/关键帧动画的组合：
+
+```js
+const primary = _('#4a90e2');
+const rounded = _(true);
+const size = _('md'); // sm | md | lg
+
+const section = h.div(
+    h.div({ class: 'toolbar' },
+        h.label('Color: '),
+        h.inputfield('color', primary),
+        h.space('8px'),
+        h.label(h.check(rounded), ' Rounded'),
+        h.space('8px'),
+        h.label('Size: '),
+        h.select().value(size).append(
+            h.option({ value: 'sm' }, 'sm'),
+            h.option({ value: 'md' }, 'md'),
+            h.option({ value: 'lg' }, 'lg')
+        )
+    ),
+    h.div({ class: 'card' },
+        h.h3({ class: 'title' }, 'Scoped Card'),
+        h.p('Only styles inside this block are affected.'),
+        h.button({ class: 'btn' }, 'Button')
+    )
+);
+
+section.scopedcss(() => ({
+    '.toolbar': { marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' },
+    '.card': {
+        border: `2px solid ${primary.value}`,
+        borderRadius: rounded.value ? '12px' : '4px',
+        padding: size.value === 'lg' ? '20px' : (size.value === 'sm' ? '8px' : '12px'),
+        background: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,0.08)'
+    },
+    '.title': { margin: '0 0 6px', color: primary.value },
+    '.btn': { padding: '6px 10px', background: primary.value, color: '#fff', border: 'none', borderRadius: '6px' },
+    '.btn:active': { animation: 'pulse .25s ease' },
+    '@media (max-width: 480px)': { '.card': { padding: '10px' } },
+    '@keyframes pulse': { from: { transform: 'scale(1)' }, '50%': { transform: 'scale(1.03)' }, to: { transform: 'scale(1)' } }
+}));
+
+section.appendTo(document.body);
+```
+
+> 小贴士：多次调用 `scopedcss` 会更新同一个 `<style data-jsdom-scoped>` 节点，并自动清理上一次的响应式 effect。
+
+### 在 props 中使用
+
+可直接在 `h.div({ ... })` 的 props 里配置 `scopedcss` 与 `state`：
+
+```js
+// 1) 字符串定义（最简）
+h.div({
+    scopedcss: `
+        .msg{
+            color: #fff;
+            background:#333;
+            padding:6px 8px;
+            border-radius:4px;
+        }
+    `
+},
+    h.p({ class: 'msg' }, 'Scoped via props.scopedcss (string)')
+).appendTo(document.body);
+
+// 2) 带 state 与函数（响应式）
+const block = h.div({
+    state: { fontColor: '#4a90e2' },
+    scopedcss: function(){
+        return `
+            .msg{ color: ${this.state.fontColor}; }
+        `;
+    }
+},
+    h.p({ class: 'msg' }, 'Color from state.fontColor')
+);
+
+// 交互修改颜色，scoped 样式自动更新
+block.append(
+    h.button({ onclick: () => block.state.fontColor = '#e91e63' }, 'Pink'),
+    h.button({ onclick: () => block.state.fontColor = '#4a90e2' }, 'Blue'),
+    h.button({ onclick: () => block.state.fontColor = '#2ecc71' }, 'Green')
+);
+
+block.appendTo(document.body);
+```
+
+说明：
+
+- `state` 会在 props 处理的最开始初始化，支持函数作为惰性初值。
+- `scopedcss` 会在 props 处理的最后统一应用，且函数体内的 `this` 指向当前 DOMTree，读取 `this.state.*` 会被依赖追踪，值变化自动更新样式。
+
+---
+
 ## DOMTree 状态机制
 
 为每个 `DOMTree` 实例引入轻量本地状态，基于 `Reactive` 实现，方便在生命周期与模板函数中直接读写。
@@ -158,8 +290,8 @@ h.div({ id: "box", style:{ padding:"8px" } },
 
 - `this.state`：一个 Proxy，可直接读写如 `this.state.count = 1`；读取 `this.state.count` 返回当前值（来自对应 `Reactive`）。
 - `this.useState(nameOrInit, init?)`：返回一个与当前实例绑定的 `Reactive`。
-    - 形式一：`useState('count', 0)` 指定键名与初值。
-    - 形式二：`useState(0)` 自动分配键名（`_s{n}`）。
+  - 形式一：`useState('count', 0)` 指定键名与初值。
+  - 形式二：`useState(0)` 自动分配键名（`_s{n}`）。
 
 可用上下文（支持 `this.state / this.useState`）：
 
@@ -421,20 +553,20 @@ h.div(
 ## 状态对比：DOMTree 与组件
 
 - 所属范围：
-    - DOMTree：绑定在单个 DOMTree 实例（具体节点/区域）。
-    - 组件：绑定在组件实例（可复用、可多实例）。
+  - DOMTree：绑定在单个 DOMTree 实例（具体节点/区域）。
+  - 组件：绑定在组件实例（可复用、可多实例）。
 - API 形态：
-    - DOMTree：`this.state`（Proxy 直接读写键）+ `this.useState(nameOrInit, init?)`（返回 Reactive）。
-    - 组件：`this.useState(init)`（返回 Reactive）。如需命名，可自行以多个 `useState` 或 `this.state` 普通对象配合使用。
+  - DOMTree：`this.state`（Proxy 直接读写键）+ `this.useState(nameOrInit, init?)`（返回 Reactive）。
+  - 组件：`this.useState(init)`（返回 Reactive）。如需命名，可自行以多个 `useState` 或 `this.state` 普通对象配合使用。
 - 访问方式：
-    - DOMTree：既可 `this.useState('count', 0).value++`，也可 `this.state.count = 0` 直接写入。
-    - 组件：通过 `useState` 的返回 Reactive 读写 `.value`。
+  - DOMTree：既可 `this.useState('count', 0).value++`，也可 `this.state.count = 0` 直接写入。
+  - 组件：通过 `useState` 的返回 Reactive 读写 `.value`。
 - 生命周期：
-    - 两者的挂载/卸载回调均以 `DOMTree` 实例为 `this` 调用，并将该实例作为首参传入。
-    - 组件的 `onMount/beforeUnmount` 通过组件返回的 `DOMTree` 挂载到实际节点上。
+  - 两者的挂载/卸载回调均以 `DOMTree` 实例为 `this` 调用，并将该实例作为首参传入。
+  - 组件的 `onMount/beforeUnmount` 通过组件返回的 `DOMTree` 挂载到实际节点上。
 - 典型场景：
-    - DOMTree：单块区域内的就地状态（计数器、折叠状态、临时表单值）。
-    - 组件：可复用 UI 模块的封装状态（子组件内部开关、内部步骤进度）。
+  - DOMTree：单块区域内的就地状态（计数器、折叠状态、临时表单值）。
+  - 组件：可复用 UI 模块的封装状态（子组件内部开关、内部步骤进度）。
 
 > 衔接模板/条件/循环：两者均可在函数式 children、`if/for`、`when/each`、html 模板的函数插值中被访问；函数执行时 `this` 为当前 DOMTree，实例也会作为首参传入（可命名为 `ctx`）。
 
@@ -586,6 +718,8 @@ h.div(
 - `append(...children)`、`replaceChilds(...children)`、`mountChilds(...children)`、`appendTo(parent)`
 - `text(str|Reactive)`、`html(innerHTML)`
 - `css({})`、`cssText(text, append=false)`
+- `scopedcss(definition)`（对象/字符串/函数/Reactive；仅在当前节点作用域生效）
+- props 扩展：`state`（优先初始化）、`scopedcss`（末尾应用，函数可读 `this.state`；详见“作用域样式 (scopedcss)”章节“在 props 中使用”）
 - `props({})`、`set(name,val)`、`get(name)`、`on(event,handler)`、`off(event,handler)`
 - `setClass/addClass/removeClass/toggleClass`
 - 值相关：`value(val, noreactive=false)`、`getValue()`、`bindValue(reactive)`
