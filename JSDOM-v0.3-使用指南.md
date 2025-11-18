@@ -1,4 +1,4 @@
-> 使用 AI 生成。
+> 使用 AI 生成
 
 > 运行环境：纯原生浏览器，无打包器依赖。`<script src="jsdom.js"></script>` 后全局即可使用。
 > 运行环境：纯原生浏览器，无打包器依赖。通过下方代码引入后即可全局使用。
@@ -12,11 +12,14 @@
 - [快速开始与核心概念](#快速开始与核心概念)
 - [响应式基础 API](#响应式基础-api)
 - [DOM 构建与基础操作](#dom-构建与基础操作)
+- [DOMTree 状态机制](#domtree-状态机制)
 - [响应式内容与函数渲染](#响应式内容与函数渲染)
 - [条件与可见性](#条件与可见性)
 - [列表渲染](#列表渲染)
 - [表单与双向绑定](#表单与双向绑定)
 - [组件系统](#组件系统)
+- [组件内状态](#组件内状态)
+- [状态对比：DOMTree 与组件](#状态对比domtree-与组件)
 - [生命周期](#生命周期)
 - [html 模板字面量](#html-模板字面量)
 - [工具与便捷 API](#工具与便捷-api)
@@ -147,6 +150,87 @@ h.div({ id: "box", style:{ padding:"8px" } },
 
 ---
 
+## DOMTree 状态机制
+
+为每个 `DOMTree` 实例引入轻量本地状态，基于 `Reactive` 实现，方便在生命周期与模板函数中直接读写。
+
+### API（组件）
+
+- `this.state`：一个 Proxy，可直接读写如 `this.state.count = 1`；读取 `this.state.count` 返回当前值（来自对应 `Reactive`）。
+- `this.useState(nameOrInit, init?)`：返回一个与当前实例绑定的 `Reactive`。
+    - 形式一：`useState('count', 0)` 指定键名与初值。
+    - 形式二：`useState(0)` 自动分配键名（`_s{n}`）。
+
+可用上下文（支持 `this.state / this.useState`）：
+
+- 生命周期钩子：`onMount(cb)`、`beforeUnmount(cb)`（`this` 指向当前 DOMTree，且会把实例作为第一个参数传入回调）。
+- 函数式 children：`append/replaceChilds` 中传入的函数。
+- 条件/循环：`DOMTree#if`、`DOMTree#for` 里的函数参数；全局 `when/each` 里的函数参数。
+- `html\`` 模板中插值的函数。
+
+> 注意：箭头函数不会绑定 `this`。如需使用 `this`，请使用 `function(){}` 声明，或在函数签名接收第一个参数 `ctx`（即当前 DOMTree 实例）。
+
+### 示例（组件）
+
+1. 生命周期中初始化与使用状态
+
+```js
+const box = h.div("State demo")
+    .onMount(function(){
+        const count = this.useState('count', 0);
+        console.log('mounted, count =', count.value);
+    })
+    .beforeUnmount(function(){
+        console.log('will unmount, state snapshot:', this.state);
+    });
+```
+
+1. 在函数式 children 中驱动 UI
+
+```js
+box.append(function(){
+    const count = this.useState('count', 0);
+    return h.div(
+        h.p(() => `Count: ${count.value}`),
+        h.button({ onclick: () => count.value++ }, "+1"),
+        h.button({ onclick: () => this.state.count = 0 }, "Reset")
+    );
+});
+```
+
+1. 条件与循环中访问状态
+
+```js
+// 条件：condition/分支为函数时，this 为当前 DOMTree；也可接收 ctx 作为首参
+box.if(() => this.state.count > 3,
+    () => h.span({ style:{ color:'green' } }, "gt 3"),
+    () => h.span({ style:{ color:'red' } }, "le 3")
+);
+
+// 循环：renderFn 的 this 为 DOMTree；第三个参数为 ctx
+box.for(() => this.state.list ?? (this.state.list = [1,2,3]), function(item, index, ctx){
+    const sel = ctx.useState('sel', -1);
+    return h.button({ onclick: () => sel.value = index }, `${item}`);
+});
+```
+
+1. 在 `html\`` 模板插值函数中使用状态
+
+```js
+box.append(function(){
+    const v = this.useState('v', 1);
+    return html`
+        <p>Value: ${() => v.value}</p>
+        <p>
+            ${function(){ return `double = ${v.value * 2}`; }}
+            ${ctx => html`<em>(ctx.v = ${ctx.state.v})</em>`}
+        </p>
+    `;
+});
+```
+
+---
+
 ## 响应式内容与函数渲染
 
 ### 直接插入 Reactive/Computed
@@ -186,6 +270,8 @@ when(show,
 );
 ```
 
+> 上下文与 this：当 `condition` 或 `thenContent/elseContent` 为函数时，将以当前 `DOMTree` 实例作为 `this` 调用，同时把该实例作为第一个参数传入（可用作 `ctx`）。
+
 ### DOMTree `.if(condition, thenContent, elseContent?)`
 
 将条件渲染作为当前节点的子内容：
@@ -195,6 +281,8 @@ h.div().if(computed(() => count.value > 3),
     h.p({ style:{color:'green'} }, "Count is greater than 3!"),
     h.p({ style:{color:'red'} }, "Count is 3 or less")
 );
+
+> 上下文与 this：`if(...)` 的条件与分支若为函数，同样以当前节点为 `this`，并传入实例作为首参。
 ```
 
 ### DOMTree `.show(condition)`
@@ -221,6 +309,8 @@ h.ul(
 );
 ```
 
+> 上下文与 this：`renderFn(item, index)` 在执行时，其 `this` 指向当前渲染上下文（通常为所在 `DOMTree`），且会额外传入第三个参数 `ctx`（等于该实例）。
+
 ### DOMTree `.for(items, renderFn)`
 
 与 `each` 类似，但以方法链式在当前节点上渲染：
@@ -231,6 +321,8 @@ h.div({ style:{ marginTop:"10px" }})
      h.span({ style:{ display:"inline-block", margin:"2px", padding:"5px", background:"#f0f0f0", borderRadius:"3px" } }, item)
  );
 ```
+
+> 上下文与 this：`renderFn` 的 `this` 为当前节点实例，并接收第三个参数 `ctx`。
 
 ---
 
@@ -293,12 +385,67 @@ h.Counter({ label: "Primary Counter", value: _(10) });
 
 ---
 
+## 组件内状态
+
+组件的本地状态在组件 `render` 的上下文（`this`）上通过 `this.useState(initVal)` 创建，每个组件实例互不影响。
+
+### API
+
+- `this.useState(initVal)`：返回一个 `Reactive`。读取写入通过 `.value` 完成。
+- 可在组件体内、以及生命周期回调（`onMount/beforeUnmount`）中使用。
+- 适合组件私有、不可由外部直接操控的 UI 状态（如内部开关、临时输入）。
+
+### 示例
+
+```js
+component("LocalCounter", function(props){
+        const { label = "LocalCounter" } = props || {};
+        const value = this.useState(0);
+        return h.div({ class: "counter-component", style: { border: "1px solid #ccc", padding: "10px", margin: "5px" } },
+                h.h4(label),
+                h.p("Value: ", value),
+                h.button({ onclick: () => value.value++ }, "+"),
+                h.button({ onclick: () => value.value = 0 }, "Reset")
+        );
+});
+
+// 使用两个独立实例
+h.div(
+        h.LocalCounter({ label: "Local A" }),
+        h.LocalCounter({ label: "Local B" })
+);
+```
+
+---
+
+## 状态对比：DOMTree 与组件
+
+- 所属范围：
+    - DOMTree：绑定在单个 DOMTree 实例（具体节点/区域）。
+    - 组件：绑定在组件实例（可复用、可多实例）。
+- API 形态：
+    - DOMTree：`this.state`（Proxy 直接读写键）+ `this.useState(nameOrInit, init?)`（返回 Reactive）。
+    - 组件：`this.useState(init)`（返回 Reactive）。如需命名，可自行以多个 `useState` 或 `this.state` 普通对象配合使用。
+- 访问方式：
+    - DOMTree：既可 `this.useState('count', 0).value++`，也可 `this.state.count = 0` 直接写入。
+    - 组件：通过 `useState` 的返回 Reactive 读写 `.value`。
+- 生命周期：
+    - 两者的挂载/卸载回调均以 `DOMTree` 实例为 `this` 调用，并将该实例作为首参传入。
+    - 组件的 `onMount/beforeUnmount` 通过组件返回的 `DOMTree` 挂载到实际节点上。
+- 典型场景：
+    - DOMTree：单块区域内的就地状态（计数器、折叠状态、临时表单值）。
+    - 组件：可复用 UI 模块的封装状态（子组件内部开关、内部步骤进度）。
+
+> 衔接模板/条件/循环：两者均可在函数式 children、`if/for`、`when/each`、html 模板的函数插值中被访问；函数执行时 `this` 为当前 DOMTree，实例也会作为首参传入（可命名为 `ctx`）。
+
 ## 生命周期
 
 `DOMTree` 内部通过 `MutationObserver` 感知节点挂载与卸载：
 
 - `onMount(cb)`：当元素进入 `document.body` 时触发；若已在 DOM 中，注册后会立即调用
 - `beforeUnmount(cb)`：当元素将被移出文档时触发
+
+> 回调上下文：`onMount/beforeUnmount` 的回调以当前 `DOMTree` 实例作为 `this` 调用，并把该实例作为第一个参数传入。若元素已在文档中，`onMount` 注册后会立即以相同上下文调用一次。
 
 ```js
 h.div()
@@ -349,6 +496,8 @@ h.div({ style:{ marginTop:"10px" } },
     html` has ${count} items`
 );
 ```
+
+> 上下文与 this：模板中的函数插值（如 `${function(){...}}` 或 `${(ctx)=>...}`）执行时，会以当前 `DOMTree` 实例作为 `this`，并将该实例作为第一个参数传入（可用参数名 `ctx` 接收）。
 
 当模板含有响应式或函数时，
 
@@ -441,6 +590,7 @@ h.div(
 - `setClass/addClass/removeClass/toggleClass`
 - 值相关：`value(val, noreactive=false)`、`getValue()`、`bindValue(reactive)`
 - 访问器：`dom/style/classList/className/id/innerHTML/innerText/textContent/children`
+- 状态：`instance.state`（Proxy 读写）、`instance.useState(nameOrInit, init?)` → `Reactive`
 
 ### 条件与列表
 
