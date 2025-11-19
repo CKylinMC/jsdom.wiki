@@ -165,6 +165,13 @@ h.div({ id: "box", style:{ padding:"8px" } },
   - 选择器前缀规则：
     - 一般选择器会被前缀为 `.<scope> <selector>`；
     - `:root` 将被等价替换为 `.<scope>`；
+    - `@self` 关键字：专门用于为元素自身添加样式（会被替换为 `.<scope>`），支持伪类、伪元素等：
+      - `@self` → `.<scope>` （应用于元素本身）
+      - `@self:hover` → `.<scope>:hover` （伪类）
+      - `@self::before` → `.<scope>::before` （伪元素）
+      - `@self.active` → `.<scope>.active` （附加类）
+      - `@self[disabled]` → `.<scope>[disabled]` （属性选择器）
+      - `body.dark @self` → `.jsd-X body.dark .jsd-X` （组合选择器）
     - 已包含作用域前缀的选择器不会重复前缀；
     - `@media/@supports` 等块内的选择器会被作用域处理；
     - `@keyframes/@font-face/@page/@counter-style` 等保持原样（全局标识）。
@@ -182,6 +189,33 @@ box.scopedcss({
 
 box.appendTo(document.body);
 ```
+
+### 使用 @self 为元素自身添加样式
+
+```js
+const btn = h.button('Click Me');
+
+btn.scopedcss({
+    '@self': {
+        color: 'white',
+        background: '#0091ff',
+        border: 'none',
+        borderRadius: '3px',
+        padding: '6px 12px',
+        cursor: 'pointer'
+    },
+    '@self:hover': {
+        background: '#0070cc'
+    },
+    '@self:active': {
+        transform: 'scale(0.98)'
+    }
+});
+
+btn.appendTo(document.body);
+```
+
+> **提示**：`@self` 关键字专门用于为元素自身添加样式，避免了传统方式只能作用于子元素的限制。
 
 ### 响应式 + 媒体查询 + 动画
 
@@ -359,6 +393,225 @@ box.append(function(){
     `;
 });
 ```
+
+---
+
+## props 对象的高级功能
+
+在初始化对象 `h.div({ ... })` 中，除了基础属性和事件，还支持多种高级功能，使元素配置更加灵活强大。
+
+### `value` - 响应式值绑定
+
+支持为表单元素设置响应式 value 属性，会自动追踪依赖并更新：
+
+```js
+const text = _('Hello');
+const enabled = _(true);
+
+h.input({
+  value: () => text.value,  // 函数形式，自动追踪依赖
+  attr: {
+    disabled: () => !enabled.value
+  }
+}).appendTo(document.body);
+
+// 也支持直接传入 Reactive/Computed
+h.input({
+  value: text,  // Reactive 对象
+  placeholder: 'Enter text...'
+}).appendTo(document.body);
+
+// 静态值
+h.input({
+  value: 'Static value'
+}).appendTo(document.body);
+```
+
+### `attr` - 批量属性设置
+
+通过对象批量设置多个属性，每个属性值都支持静态值、函数或 Reactive/Computed：
+
+```js
+const loading = _(false);
+const maxLen = _(100);
+
+h.textarea({
+  attr: {
+    placeholder: 'Enter your message...',
+    maxlength: maxLen,                    // Reactive
+    disabled: () => loading.value,        // 函数，自动追踪
+    rows: 5,                              // 静态值
+    'data-id': '123'
+  }
+}).appendTo(document.body);
+
+// 属性会响应式更新
+setTimeout(() => {
+  loading.value = true;   // textarea 自动变为 disabled
+  maxLen.value = 200;     // maxlength 自动更新
+}, 2000);
+```
+
+### `setup` - 初始化函数
+
+在所有 props 和 state 初始化完成后执行，适合做复杂的初始化逻辑：
+
+```js
+const counter = h.div({
+  state: {
+    count: 0,
+    history: () => []  // 惰性初始化
+  },
+  setup() {
+    // 此时 state 已经初始化完成
+    console.log('Counter initialized with count:', this.state.count);
+    
+    // 可以设置监听器
+    this.on('click', () => {
+      this.state.count++;
+      this.state.history.push(this.state.count);
+    });
+    
+    // 可以修改初始状态
+    this.state.count = 10;
+  }
+},
+  () => h.p(`Count: ${this.state.count}`)
+);
+
+counter.appendTo(document.body);
+```
+
+### `onMount` / `beforeUnmount` - 生命周期钩子
+
+直接在 props 中定义生命周期回调：
+
+```js
+h.div({
+  state: { timer: null },
+  
+  onMount() {
+    console.log('Component mounted!');
+    // 启动定时器
+    this.state.timer = setInterval(() => {
+      console.log('Tick...');
+    }, 1000);
+    
+    // 可以访问 DOM
+    this.dom.focus();
+  },
+  
+  beforeUnmount() {
+    console.log('Component will unmount!');
+    // 清理定时器
+    if (this.state.timer) {
+      clearInterval(this.state.timer);
+    }
+  }
+},
+  'This div has lifecycle hooks'
+).appendTo(document.body);
+```
+
+### 综合示例
+
+结合多种功能创建一个交互式表单：
+
+```js
+const form = h.div({
+  state: {
+    username: '',
+    password: '',
+    loading: false,
+    errors: () => ({})
+  },
+  
+  setup() {
+    // 表单验证逻辑
+    this.validate = () => {
+      const errors = {};
+      if (!this.state.username) errors.username = '用户名不能为空';
+      if (this.state.password.length < 6) errors.password = '密码至少6位';
+      this.state.errors = errors;
+      return Object.keys(errors).length === 0;
+    };
+    
+    this.submit = async () => {
+      if (!this.validate()) return;
+      
+      this.state.loading = true;
+      try {
+        // 模拟 API 调用
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        alert('登录成功！');
+      } finally {
+        this.state.loading = false;
+      }
+    };
+  },
+  
+  onMount() {
+    console.log('Form ready');
+  },
+  
+  scopedcss: {
+    '.form-group': { marginBottom: '12px' },
+    '.error': { color: '#e74c3c', fontSize: '12px', marginTop: '4px' }
+  }
+},
+  h.div({ class: 'form-group' },
+    h.label('用户名：'),
+    h.input({
+      value: () => this.state.username,
+      attr: {
+        placeholder: '请输入用户名',
+        disabled: () => this.state.loading
+      },
+      oninput: (e) => this.state.username = e.target.value
+    }),
+    () => this.state.errors.username 
+      ? h.div({ class: 'error' }, this.state.errors.username) 
+      : null
+  ),
+  
+  h.div({ class: 'form-group' },
+    h.label('密码：'),
+    h.input({
+      attr: {
+        type: 'password',
+        placeholder: '请输入密码',
+        disabled: () => this.state.loading
+      },
+      oninput: (e) => this.state.password = e.target.value
+    }),
+    () => this.state.errors.password 
+      ? h.div({ class: 'error' }, this.state.errors.password) 
+      : null
+  ),
+  
+  h.button({
+    attr: {
+      disabled: () => this.state.loading
+    },
+    onclick: () => this.submit()
+  }, () => this.state.loading ? '登录中...' : '登录')
+);
+
+form.appendTo(document.body);
+```
+
+### 执行顺序
+
+props 中各功能的执行顺序如下：
+
+1. **state** - 最先初始化状态
+2. **其他 props** - 按顺序处理（class, value, attr, 事件等）
+3. **scopedcss** - 样式定义（可访问 state）
+4. **setup** - 初始化函数（所有配置完成后执行）
+5. **onMount** - 元素挂载到 DOM 时触发
+6. **beforeUnmount** - 元素从 DOM 移除前触发
+
+这个顺序确保了在 setup 和 scopedcss 中可以安全地访问 this.state，而生命周期钩子在适当的时机被调用。
 
 ---
 
@@ -718,7 +971,15 @@ h.div(
 - `text(str|Reactive)`、`html(innerHTML)`
 - `css({})`、`cssText(text, append=false)`
 - `scopedcss(definition)`（对象/字符串/函数/Reactive；仅在当前节点作用域生效）
-- props 扩展：`state`（优先初始化）、`scopedcss`（末尾应用，函数可读 `this.state`；详见“作用域样式 (scopedcss)”章节“在 props 中使用”）
+- props 扩展：
+  - `state`（优先初始化）
+  - `class`（支持字符串、函数、Reactive/Computed；函数/响应式会自动追踪依赖并更新）
+  - `value`（支持字符串/数字/布尔、函数、Reactive/Computed；响应式自动更新元素值）
+  - `attr`（对象，批量设置属性；值支持静态值、函数、Reactive/Computed）
+  - `setup`（函数，在所有 props 和 state 初始化后执行）
+  - `onMount`（函数，元素挂载到 DOM 时触发）
+  - `beforeUnmount`（函数，元素从 DOM 移除前触发）
+  - `scopedcss`（末尾应用，函数可读 `this.state`；详见"作用域样式 (scopedcss)"章节"在 props 中使用"）
 - `props({})`、`set(name,val)`、`get(name)`、`on(event,handler)`、`off(event,handler)`
 - `setClass/addClass/removeClass/toggleClass`
 - 值相关：`value(val, noreactive=false)`、`getValue()`、`bindValue(reactive)`
